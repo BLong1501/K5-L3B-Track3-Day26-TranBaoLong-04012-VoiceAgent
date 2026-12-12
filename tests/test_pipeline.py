@@ -57,6 +57,32 @@ def test_openai_compatible_base_url(base_env):
     assert "localhost:11434" in str(llm._client.base_url)
 
 
+@pytest.mark.parametrize(
+    ("extra", "expected_host"),
+    [
+        ({"ANTHROPIC_BASE_URL": "https://proxy.example.com"}, "proxy.example.com"),
+        (
+            {
+                "ANTHROPIC_BASE_URL": "https://proxy.example.com",
+                "LLM_BASE_URL": "https://gateway.example.org",
+            },
+            "gateway.example.org",
+        ),
+    ],
+)
+def test_anthropic_base_url(base_env, extra, expected_host):
+    """Proxy tương thích Anthropic: LLM_BASE_URL ưu tiên hơn ANTHROPIC_BASE_URL."""
+    env = {**base_env, "LLM_PROVIDER": "anthropic", "ANTHROPIC_API_KEY": "sk-ant-test", **extra}
+    cfg = load_config(env)
+    assert expected_host in cfg.anthropic_base_url()
+    assert expected_host in str(build_llm(cfg, "x")._client.base_url)
+
+
+def test_anthropic_base_url_ignored_for_openai_llm(base_env):
+    cfg = load_config({**base_env, "LLM_BASE_URL": "http://localhost:11434/v1"})
+    assert cfg.anthropic_base_url() == ""
+
+
 def test_tool_registers_on_llm(base_env):
     from voice_agent.knowledge import KnowledgeBase
 
@@ -91,3 +117,36 @@ def test_system_prompt_enforces_voice_and_grounding(base_env):
     assert "Mai" in prompt
     assert SEARCH_KNOWLEDGE in prompt
     assert "markdown" in prompt
+
+
+def test_system_prompt_forbids_refusing_before_tool_call(base_env):
+    """Đo thật: Haiku hay tự từ chối khi chưa gọi tool, nên prompt phải cấm điều đó."""
+    prompt = build_system_prompt(load_config(base_env))
+    assert "Không bao giờ từ chối khi chưa gọi tool" in prompt
+    assert "found=false" in prompt
+
+
+def test_latency_observer_wired_into_bot():
+    import inspect
+
+    import voice_agent.bot as bot
+
+    source = inspect.getsource(bot.run_bot)
+    assert "UserBotLatencyObserver" in source
+    assert "on_latency_measured" in source
+
+
+def test_system_prompt_ignores_injected_context(base_env):
+    """Đo thật (phiên 3bd85479): proxy chèn ngày giờ vào ngữ cảnh, bot đã đọc giờ cho người dùng."""
+    prompt = build_system_prompt(load_config(base_env))
+    assert "ngày giờ hiện tại" in prompt
+
+
+def test_system_prompt_forbids_text_before_tool_and_negative_claims():
+    from voice_agent.config import AgentConfig
+    from voice_agent.prompts import build_system_prompt
+
+    prompt = build_system_prompt(AgentConfig())
+    assert "không\n   nói gì trước khi gọi tool" in prompt
+    assert "không được khẳng định điều ngược lại" in prompt
+    assert "vẫn gọi tool rồi từ chối" in prompt

@@ -62,8 +62,16 @@ def build_llm(cfg: AgentConfig, system_instruction: str):
     if cfg.llm_provider == "anthropic":
         from pipecat.services.anthropic.llm import AnthropicLLMService
 
+        client = None
+        base_url = cfg.anthropic_base_url()
+        if base_url:
+            # Proxy / gateway tương thích Anthropic (vd. ANTHROPIC_BASE_URL trong .env).
+            from anthropic import AsyncAnthropic
+
+            client = AsyncAnthropic(api_key=cfg.api_key("anthropic"), base_url=base_url)
         return AnthropicLLMService(
             api_key=cfg.api_key("anthropic"),
+            client=client,
             settings=AnthropicLLMService.Settings(**common),
         )
     raise ValueError(f"LLM provider không hỗ trợ: {cfg.llm_provider}")

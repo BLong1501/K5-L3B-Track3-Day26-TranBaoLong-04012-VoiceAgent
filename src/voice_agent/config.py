@@ -54,6 +54,9 @@ class AgentConfig:
     llm_provider: str = "openai"
     llm_model: str = ""
     llm_base_url: str = ""
+    # Endpoint tương thích Anthropic (ANTHROPIC_BASE_URL). Dùng khi LLM_PROVIDER=anthropic
+    # và LLM_BASE_URL để trống.
+    anthropic_base_url_env: str = ""
     llm_temperature: float = 0.3
     llm_max_tokens: int = 300
 
@@ -78,6 +81,12 @@ class AgentConfig:
         explicit = getattr(self, f"{kind}_model")
         provider = getattr(self, f"{kind}_provider")
         return explicit or DEFAULT_MODELS.get((kind, provider), "")
+
+    def anthropic_base_url(self) -> str:
+        """Base URL cho Anthropic: LLM_BASE_URL (nếu LLM là anthropic) > ANTHROPIC_BASE_URL."""
+        if self.llm_provider == "anthropic" and self.llm_base_url:
+            return self.llm_base_url
+        return self.anthropic_base_url_env
 
     def required_providers(self) -> set[str]:
         return {self.llm_provider, self.stt_provider, self.tts_provider}
@@ -120,7 +129,14 @@ class AgentConfig:
             "agent": f"{self.agent_name} ({self.language})",
             "knowledge": str(self.knowledge_path),
             "llm": f"{self.llm_provider}:{self.model_for('llm') or 'default'}"
-            + (f" @ {self.llm_base_url}" if self.llm_base_url else ""),
+            + (f" @ {self.llm_base_url}" if self.llm_base_url else "")
+            + (
+                f" @ {self.anthropic_base_url()}"
+                if self.llm_provider == "anthropic"
+                and not self.llm_base_url
+                and self.anthropic_base_url()
+                else ""
+            ),
             "llm params": f"temperature={self.llm_temperature}, max_tokens={self.llm_max_tokens}",
             "stt": f"{self.stt_provider}:{self.model_for('stt') or 'default'}",
             "tts": f"{self.tts_provider}:{self.model_for('tts') or 'default'} "
@@ -162,6 +178,7 @@ def load_config(env: Mapping[str, str] | None = None) -> AgentConfig:
         llm_provider=get("LLM_PROVIDER", "openai").lower() or "openai",
         llm_model=get("LLM_MODEL"),
         llm_base_url=get("LLM_BASE_URL"),
+        anthropic_base_url_env=get("ANTHROPIC_BASE_URL"),
         llm_temperature=_parse(errors, "LLM_TEMPERATURE", get("LLM_TEMPERATURE", "0.3"), float),
         llm_max_tokens=_parse(errors, "LLM_MAX_TOKENS", get("LLM_MAX_TOKENS", "300"), int),
         stt_provider=get("STT_PROVIDER", "openai").lower() or "openai",

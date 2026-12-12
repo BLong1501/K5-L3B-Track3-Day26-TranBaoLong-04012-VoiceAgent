@@ -1,8 +1,9 @@
-"""CLI: voice-agent {check, ask, eval, run, submission-check}."""
+"""CLI: voice-agent {check, ask, eval, run, latency, submission-check}."""
 
 from __future__ import annotations
 
 import argparse
+import glob
 import os
 import re
 import subprocess
@@ -11,6 +12,7 @@ import sys
 from .config import PROJECT_ROOT, ConfigError, load_config
 from .evaluation import accuracy, load_cases, run_eval
 from .knowledge import KnowledgeBase
+from .latency import stats_for_files
 from .tools import search_knowledge
 
 EVAL_PATH = PROJECT_ROOT / "eval" / "questions.json"
@@ -68,7 +70,7 @@ def ping_provider(cfg, provider: str) -> tuple[bool, str]:
             {"Authorization": f"Bearer {key}"},
         ),
         "anthropic": (
-            "https://api.anthropic.com/v1/models",
+            (cfg.anthropic_base_url() or "https://api.anthropic.com").rstrip("/") + "/v1/models",
             {"x-api-key": key, "anthropic-version": "2023-06-01"},
         ),
         "deepgram": ("https://api.deepgram.com/v1/projects", {"Authorization": f"Token {key}"}),
@@ -127,6 +129,21 @@ def cmd_run(args: argparse.Namespace) -> int:
     cmd = [sys.executable, "-m", "voice_agent.bot", "--host", args.host, "--port", str(args.port)]
     print(f"→ Mở trình duyệt: http://localhost:{args.port}/client  (Ctrl+C để dừng)")
     return subprocess.call(cmd, env=os.environ.copy())
+
+
+def cmd_latency(args: argparse.Namespace) -> int:
+    """In latency trung bình / p50 / p90 từ transcript (bài nâng cao C)."""
+    # Expand glob ở đây vì PowerShell / cmd không tự expand ``logs/*.jsonl``.
+    paths = sorted({p for pattern in args.paths for p in glob.glob(pattern)} or set(args.paths))
+    try:
+        stats = stats_for_files(paths)
+    except (OSError, ValueError) as exc:
+        print(f"✗ {exc}")
+        return 1
+    print(f"Files: {len(paths)} | Số lượt: {stats.count}")
+    print(f"Latency trung bình: {stats.mean:.2f}s | p50: {stats.p50:.2f}s | p90: {stats.p90:.2f}s")
+    print(f"Chậm nhất: {stats.max:.2f}s")
+    return 0
 
 
 def has_video_link(text: str) -> bool:
@@ -218,6 +235,10 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--host", default="localhost")
     run.add_argument("--port", type=int, default=7860)
     run.set_defaults(func=cmd_run)
+
+    lat = sub.add_parser("latency", help="Thống kê latency từ logs/transcript-*.jsonl")
+    lat.add_argument("paths", nargs="+", help="File hoặc glob, vd: logs/transcript-*.jsonl")
+    lat.set_defaults(func=cmd_latency)
 
     sub.add_parser("submission-check", help="Checklist trước khi nộp bài").set_defaults(
         func=cmd_submission_check
